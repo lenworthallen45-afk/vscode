@@ -47,7 +47,7 @@ import { showCloseActiveChatNotification } from './actions/chatCloseNotification
 import { AgentSessionsControl } from './agentSessions/agentSessionsControl.js';
 import { AgentSessionsListDelegate } from './agentSessions/agentSessionsViewer.js';
 import { ChatWidget } from './chatWidget.js';
-import { ChatViewTitleControl } from './chatViewTitleControl.js';
+import { ChatViewTitleAgentPicker, ChatViewTitleControl } from './chatViewTitleControl.js';
 import { ChatViewWelcomeController, IViewWelcomeDelegate } from './viewsWelcome/chatViewWelcomeController.js';
 
 interface IChatViewPaneState extends Partial<IChatModelInputState> {
@@ -427,6 +427,16 @@ export class ChatViewPane extends ViewPane implements IViewWelcomeDelegate {
 
 		// Update the toolbar context with new sessionId
 		this.updateActions();
+	}
+
+	async pickSession(): Promise<void> {
+		const anchor = this.titleControl?.agentPickerActionViewItemElement;
+		const picker = this.instantiationService.createInstance(ChatViewTitleAgentPicker, anchor);
+
+		const sessionId = await picker.pickAgentSession();
+		if (sessionId) {
+			await this.loadSession(sessionId);
+		}
 	}
 
 	async loadSession(sessionId: URI): Promise<IChatModel | undefined> {

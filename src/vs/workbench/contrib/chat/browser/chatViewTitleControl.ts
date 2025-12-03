@@ -14,9 +14,19 @@ import { ActivityBarPosition, LayoutSettings } from '../../../services/layout/br
 import { IChatModel } from '../common/chatModel.js';
 import { ChatViewId } from './chat.js';
 import { ChatConfiguration } from '../common/constants.js';
-import { MenuWorkbenchToolBar } from '../../../../platform/actions/browser/toolbar.js';
+import { HiddenItemStrategy, MenuWorkbenchToolBar } from '../../../../platform/actions/browser/toolbar.js';
 import { MenuId } from '../../../../platform/actions/common/actions.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { ActionViewItem, IActionViewItemOptions } from '../../../../base/browser/ui/actionbar/actionViewItems.js';
+import { IAction } from '../../../../base/common/actions.js';
+import { createActionViewItem } from '../../../../platform/actions/browser/menuEntryActionViewItem.js';
+import { ACTION_ID_PICK_AGENT_SESSION } from './actions/chatActions.js';
+import { IQuickInputService, IQuickPickItem } from '../../../../platform/quickinput/common/quickInput.js';
+import { IAgentSessionsService } from './agentSessions/agentSessionsService.js';
+import { IAgentSession } from './agentSessions/agentSessionsModel.js';
+import { URI } from '../../../../base/common/uri.js';
+import { AgentSessionsSorter } from './agentSessions/agentSessionsViewer.js';
+import { ThemeIcon } from '../../../../base/common/themables.js';
 
 export interface IChatViewTitleDelegate {
 	updateTitle(title: string): void;
@@ -41,10 +51,14 @@ export class ChatViewTitleControl extends Disposable {
 	private title: string | undefined = undefined;
 
 	private titleContainer: HTMLElement | undefined;
-	private titleLabel: HTMLElement | undefined;
 
 	private model: IChatModel | undefined;
 	private modelDisposables = this._register(new MutableDisposable());
+
+	private agentPickerActionViewItem: ChatViewTitleAgentPickerActionViewItem | undefined;
+	get agentPickerActionViewItemElement(): HTMLElement | undefined {
+		return this.agentPickerActionViewItem?.element;
+	}
 
 	private lastKnownHeight = 0;
 
@@ -83,15 +97,22 @@ export class ChatViewTitleControl extends Disposable {
 
 	private render(parent: HTMLElement): void {
 		const elements = h('div.chat-view-title-container', [
-			h('div.chat-view-title-toolbar@toolbar'),
-			h('span.chat-view-title-label@label'),
+			h('div.chat-view-title-toolbar@toolbar')
 		]);
 
-		this._register(this.instantiationService.createInstance(MenuWorkbenchToolBar, elements.toolbar, MenuId.ChatViewSessionTitleToolbar, {}));
+		this._register(this.instantiationService.createInstance(MenuWorkbenchToolBar, elements.toolbar, MenuId.ChatViewSessionTitleToolbar, {
+			actionViewItemProvider: (action: IAction) => {
+				if (action.id === ACTION_ID_PICK_AGENT_SESSION) {
+					this.agentPickerActionViewItem = this._register(new ChatViewTitleAgentPickerActionViewItem(action));
+					return this.agentPickerActionViewItem;
+				}
+
+				return createActionViewItem(this.instantiationService, action, undefined);
+			},
+			hiddenItemStrategy: HiddenItemStrategy.NoHide
+		}));
 
 		this.titleContainer = elements.root;
-		this.titleLabel = elements.label;
-
 		parent.appendChild(this.titleContainer);
 	}
 
@@ -116,12 +137,12 @@ export class ChatViewTitleControl extends Disposable {
 	}
 
 	private updateTitle(title: string): void {
-		if (!this.titleContainer || !this.titleLabel) {
+		if (!this.titleContainer || !this.agentPickerActionViewItem) {
 			return;
 		}
 
+		this.agentPickerActionViewItem.updateTitle(title);
 		this.titleContainer.classList.toggle('visible', this.shouldRender());
-		this.titleLabel.textContent = title;
 
 		const currentHeight = this.getHeight();
 		if (currentHeight !== this.lastKnownHeight) {
@@ -176,5 +197,60 @@ export class ChatViewTitleControl extends Disposable {
 		}
 
 		return this.titleContainer.offsetHeight;
+	}
+}
+
+class ChatViewTitleAgentPickerActionViewItem extends ActionViewItem {
+	private _title: string | undefined;
+
+	constructor(action: IAction, options?: IActionViewItemOptions) {
+		super(null, action, { ...options, icon: false, label: true });
+	}
+
+	override render(container: HTMLElement): void {
+		super.render(container);
+		this.label?.classList.add('chat-view-title-label');
+	}
+
+	protected override updateLabel(): void {
+		if (this.options.label && this.label && this._title) {
+			this.label.textContent = this._title;
+		}
+	}
+
+	updateTitle(title: string): void {
+		this._title = title;
+		this.updateLabel();
+	}
+}
+
+export class ChatViewTitleAgentPicker {
+	private readonly sorter = new AgentSessionsSorter();
+
+	constructor(
+		private readonly anchor: HTMLElement | undefined,
+		@IAgentSessionsService private readonly agentSessionsService: IAgentSessionsService,
+		@IQuickInputService private readonly quickInputService: IQuickInputService
+	) { }
+
+	async pickAgentSession(): Promise<URI | undefined> {
+		const picks = this.agentSessionsService.model.sessions
+			.filter(session => !session.isArchived())
+			.sort(this.sorter.compare.bind(this.sorter))
+			.map(session => ({
+				label: session.label,
+				description: typeof session.description === 'string'
+					? session.description
+					: undefined,
+				iconClass: ThemeIcon.asClassName(session.icon),
+				session
+			} satisfies IQuickPickItem & { session: IAgentSession }));
+
+		const session = await this.quickInputService.pick(picks, {
+			anchor: this.anchor,
+			placeHolder: localize('chatAgentPickerPlaceholder', "Select the agent session to view, type to filter all sessions")
+		});
+
+		return session?.session.resource;
 	}
 }
